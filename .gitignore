@@ -42,7 +42,8 @@ next-env.d.ts
 
 # ops runtime
 /data/
-/public/ops-audio/*.mp3
-/public/ops-audio/*.txt
+/public/ops-audio/*
+!/public/ops-audio/.gitkeep
 /public/ops-video/
-/public/ops-voice/
+/public/ops-voice/*
+!/public/ops-voice/.gitkeep
