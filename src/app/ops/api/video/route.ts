@@ -13,6 +13,10 @@ function runTts(text: string, outRel: string): Promise<{ ok: boolean; file?: str
     });
     let out = "";
     let err = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      resolve({ ok: false, error: "La voz tardó demasiado (timeout 45s)" });
+    }, 45000);
     child.stdout.on("data", (d) => {
       out += d.toString();
     });
@@ -20,6 +24,7 @@ function runTts(text: string, outRel: string): Promise<{ ok: boolean; file?: str
       err += d.toString();
     });
     child.on("close", () => {
+      clearTimeout(timer);
       try {
         resolve(JSON.parse(out || err));
       } catch {
