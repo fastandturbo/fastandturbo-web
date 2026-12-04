@@ -19,8 +19,11 @@ import {
   writeFileSync,
   copyFileSync,
   readdirSync,
+  createWriteStream,
 } from "node:fs";
 import path from "node:path";
+import https from "node:https";
+import http from "node:http";
 
 function arg(name, fallback = "") {
   const i = process.argv.indexOf(`--${name}`);
@@ -45,9 +48,11 @@ const rate = arg("rate", process.env.FAT_TTS_RATE || "-14%");
 const pitch = arg("pitch", process.env.FAT_TTS_PITCH || "-3Hz");
 const voiceMode = arg("voiceMode", "neural"); // neural | recording
 const customVoice = arg("customVoice", "");
+const productImage = arg("productImage", "");
 const logo = path.resolve("public/logo.png");
 const outDir = path.resolve("public/ops-video", id);
 const audioPath = path.join(outDir, "voice.mp3");
+const productLocal = path.join(outDir, "product.jpg");
 const edge = path.join(process.env.HOME || "", ".local/bin/edge-tts");
 const font =
   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
@@ -107,6 +112,47 @@ function findDefaultSample() {
     : files[0]
       ? path.join(dir, files[0])
       : "";
+}
+
+function downloadFile(url, dest) {
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith("https") ? https : http;
+    const file = createWriteStream(dest);
+    const req = mod.get(url, { timeout: 20000 }, (res) => {
+      if (
+        res.statusCode &&
+        res.statusCode >= 300 &&
+        res.statusCode < 400 &&
+        res.headers.location
+      ) {
+        file.close();
+        downloadFile(res.headers.location, dest).then(resolve).catch(reject);
+        return;
+      }
+      if (res.statusCode !== 200) {
+        file.close();
+        reject(new Error(`download ${res.statusCode}`));
+        return;
+      }
+      res.pipe(file);
+      file.on("finish", () => file.close(() => resolve(dest)));
+    });
+    req.on("error", reject);
+    req.on("timeout", () => {
+      req.destroy();
+      reject(new Error("download timeout"));
+    });
+  });
+}
+
+async function fetchProductImage() {
+  if (!productImage) return null;
+  try {
+    await downloadFile(productImage, productLocal);
+    return existsSync(productLocal) ? productLocal : null;
+  } catch {
+    return null;
+  }
 }
 
 async function probeDuration(file) {
@@ -195,7 +241,7 @@ async function makeVoice() {
   return { duration: await probeDuration(audioPath), usedRecording: false };
 }
 
-async function renderVertical(duration) {
+async function renderVertical(duration, productPath) {
   const mp4 = path.join(outDir, "instagram-tiktok.mp4");
   const hookLines = wrapLines(hook, 24);
   const brand = escapeDrawtext("Fast and Turbo");
@@ -204,33 +250,30 @@ async function renderVertical(duration) {
   const line1 = escapeDrawtext(hookLines[0] || hook);
   const line2 = escapeDrawtext(hookLines[1] || "");
   const line3 = escapeDrawtext(hookLines[2] || "");
+  const ctaStart = Math.max(5, duration - 6);
 
   const draw = [
-    `drawtext=fontfile=${font}:text='${brand}':fontcolor=white:fontsize=58:x=(w-text_w)/2:y=460:alpha='if(lt(t,0.3),0,min(1,(t-0.3)/0.5))'`,
-    `drawtext=fontfile=${font}:text='${line1}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=620:alpha='if(lt(t,1.0),0,min(1,(t-1.0)/0.4))'`,
+    `drawtext=fontfile=${font}:text='${brand}':fontcolor=white:fontsize=58:x=(w-text_w)/2:y=120:alpha='if(lt(t,0.25),0,min(1,(t-0.25)/0.4))'`,
+    `drawtext=fontfile=${font}:text='${line1}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=980:alpha='if(lt(t,0.8),0,min(1,(t-0.8)/0.35))'`,
   ];
   if (line2) {
     draw.push(
-      `drawtext=fontfile=${font}:text='${line2}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=690:alpha='if(lt(t,1.6),0,min(1,(t-1.6)/0.4))'`,
+      `drawtext=fontfile=${font}:text='${line2}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=1045:alpha='if(lt(t,1.3),0,min(1,(t-1.3)/0.35))'`,
     );
   }
   if (line3) {
     draw.push(
-      `drawtext=fontfile=${font}:text='${line3}':fontcolor=white:fontsize=46:x=(w-text_w)/2:y=760:alpha='if(lt(t,2.2),0,min(1,(t-2.2)/0.4))'`,
+      `drawtext=fontfile=${font}:text='${line3}':fontcolor=white:fontsize=44:x=(w-text_w)/2:y=1110:alpha='if(lt(t,1.8),0,min(1,(t-1.8)/0.35))'`,
     );
   }
   draw.push(
-    `drawtext=fontfile=${font}:text='${info}':fontcolor=0x00E6D2:fontsize=40:x=(w-text_w)/2:y=920:alpha='if(lt(t,4),0,min(1,(t-4)/0.5))'`,
+    `drawtext=fontfile=${font}:text='${info}':fontcolor=0x00E6D2:fontsize=40:x=(w-text_w)/2:y=1220:alpha='if(lt(t,3.5),0,min(1,(t-3.5)/0.4))'`,
   );
   draw.push(
-    `drawtext=fontfile=${font}:text='${ctaText}':fontcolor=0xFFD24A:fontsize=42:x=(w-text_w)/2:y=h-280:alpha='if(lt(t,${Math.max(5, duration - 6)}),0,min(1,(t-${Math.max(5, duration - 6)})/0.4))'`,
+    `drawtext=fontfile=${font}:text='${ctaText}':fontcolor=0xFFD24A:fontsize=40:x=(w-text_w)/2:y=h-220:alpha='if(lt(t,${ctaStart}),0,min(1,(t-${ctaStart})/0.35))'`,
   );
 
-  const hasLogo = existsSync(logo);
-  const vfCore = [
-    `geq=r='16+10*sin(2*PI*X/1080+T)':g='48+16*sin(2*PI*Y/1920+T*0.75)':b='68+20*cos(T+X/160)'`,
-    ...draw,
-  ].join(",");
+  const bgFilter = `geq=r='16+10*sin(2*PI*X/1080+T)':g='48+16*sin(2*PI*Y/1920+T*0.75)':b='68+20*cos(T+X/160)',${draw.join(",")}`;
 
   const args = [
     "-y",
@@ -240,21 +283,42 @@ async function renderVertical(duration) {
     `color=c=0x0B1220:s=1080x1920:d=${duration}`,
   ];
 
-  let filter;
-  let audioMap;
-  if (hasLogo) {
-    args.push("-i", logo, "-i", audioPath);
-    filter = `[0:v]${vfCore}[base];[1:v]scale=240:-1[logo];[base][logo]overlay=(W-w)/2:160+10*sin(2*PI*t/4)[v]`;
-    audioMap = "2:a";
-  } else {
-    args.push("-i", audioPath);
-    filter = `[0:v]${vfCore}[v]`;
-    audioMap = "1:a";
+  const hasLogo = existsSync(logo);
+  const hasProduct = Boolean(productPath && existsSync(productPath));
+  let nextIdx = 1;
+  const parts = [`[0:v]${bgFilter}[base]`];
+  let current = "base";
+
+  if (hasProduct) {
+    args.push("-i", productPath);
+    const pIdx = nextIdx++;
+    parts.push(
+      `[${pIdx}:v]scale=720:-1:force_original_aspect_ratio=decrease,format=rgba[prod]`,
+    );
+    parts.push(
+      `[${current}][prod]overlay=(W-w)/2:220+8*sin(2*PI*t/5)[withprod]`,
+    );
+    current = "withprod";
   }
+
+  if (hasLogo) {
+    args.push("-i", logo);
+    const lIdx = nextIdx++;
+    parts.push(`[${lIdx}:v]scale=180:-1[logo]`);
+    parts.push(
+      `[${current}][logo]overlay=W-w-48:48[v]`,
+    );
+    current = "v";
+  } else {
+    parts.push(`[${current}]null[v]`);
+  }
+
+  args.push("-i", audioPath);
+  const audioMap = `${nextIdx}:a`;
 
   args.push(
     "-filter_complex",
-    filter,
+    parts.join(";"),
     "-map",
     "[v]",
     "-map",
@@ -294,8 +358,9 @@ async function copyPlatforms() {
 
 async function main() {
   try {
+    const productPath = await fetchProductImage();
     const { duration, usedRecording } = await makeVoice();
-    const vertical = await renderVertical(duration);
+    const vertical = await renderVertical(duration, productPath);
     const copies = await copyPlatforms();
     const publicAudio = path.resolve("public/ops-audio", `${id}.mp3`);
     copyFileSync(audioPath, publicAudio);

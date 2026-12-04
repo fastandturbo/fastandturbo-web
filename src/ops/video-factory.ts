@@ -9,10 +9,25 @@ export type VideoPackage = {
   hook: string;
   script: string;
   voiceText: string;
+  imageUrl: string | null;
   capcutBrief: string[];
   cta: string;
   durationSec: number;
 };
+
+/** Extract direct image URL from Next.js /_next/image?url=... wrappers. */
+export function resolveProductImageUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (raw.startsWith("http")) return raw;
+  try {
+    const q = raw.includes("url=") ? raw.split("url=")[1]?.split("&")[0] : null;
+    if (!q) return null;
+    const decoded = decodeURIComponent(q.replace(/&amp;/g, "&"));
+    return decoded.startsWith("http") ? decoded : null;
+  } catch {
+    return null;
+  }
+}
 
 const HOOKS = [
   "¿Tu coche pierde potencia al adelantar?",
@@ -26,7 +41,9 @@ export function buildVideoPackage(input?: {
   reference?: string;
   platform?: VideoPackage["platform"];
 }): VideoPackage {
+  const withImage = products.filter((p) => p.price != null && p.image);
   const featured = products.filter((p) => p.featured && p.price != null);
+  const pool = withImage.length ? withImage : featured.length ? featured : products;
   const pick =
     (input?.reference &&
       products.find(
@@ -34,7 +51,7 @@ export function buildVideoPackage(input?: {
           p.reference.toLowerCase() === input.reference!.toLowerCase() ||
           p.slug.toLowerCase() === input.reference!.toLowerCase(),
       )) ||
-    featured[Math.floor(Math.random() * Math.max(featured.length, 1))] ||
+    pool[Math.floor(Math.random() * pool.length)] ||
     products[0];
 
   const platform = input?.platform ?? "instagram";
@@ -74,6 +91,7 @@ export function buildVideoPackage(input?: {
     hook,
     script,
     voiceText,
+    imageUrl: resolveProductImageUrl(pick.image),
     capcutBrief,
     cta: "WhatsApp 695 65 57 18 · fastandturbo.net",
     durationSec: 28,

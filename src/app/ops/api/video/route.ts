@@ -121,6 +121,9 @@ export async function POST(request: Request) {
   if (sample) {
     args.push("--customVoice", sample);
   }
+  if (pack.imageUrl) {
+    args.push("--productImage", pack.imageUrl);
+  }
 
   const rendered = await runRender(args);
 
