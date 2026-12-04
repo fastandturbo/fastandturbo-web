@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# ops runtime
+/data/
+/public/ops-audio/*.mp3
+/public/ops-audio/*.txt
