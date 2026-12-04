@@ -4,6 +4,8 @@ export type VideoPackage = {
   id: string;
   platform: "instagram" | "tiktok" | "youtube_shorts";
   reference: string;
+  title: string;
+  priceLabel: string;
   hook: string;
   script: string;
   voiceText: string;
@@ -37,36 +39,38 @@ export function buildVideoPackage(input?: {
 
   const platform = input?.platform ?? "instagram";
   const hook = HOOKS[Math.floor(Math.random() * HOOKS.length)];
-  const price =
+  const priceLabel =
     pick.price != null
-      ? new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(pick.price)
+      ? new Intl.NumberFormat("es-ES", {
+          style: "currency",
+          currency: "EUR",
+        }).format(pick.price)
       : "consultar precio";
 
   const script = [
     hook,
     `${pick.title}.`,
     "En Fast and Turbo lo revisamos, equilibramos y te lo mandamos listo para montar.",
-    `Precio orientativo ${price}, IVA incluido. Garantía un año en reconstruidos.`,
+    `Precio orientativo ${priceLabel}, IVA incluido. Garantía un año en reconstruidos.`,
     "Escríbenos por WhatsApp con la referencia o una foto de la chapa.",
   ].join(" ");
 
   const voiceText = script;
 
   const capcutBrief = [
-    "Vertical 9:16, 20–35 segundos.",
-    `0–3s: texto grande en pantalla: “${hook}”`,
-    "3–12s: plano de turbo en banco / manos / coche (tu vídeo del taller).",
-    `12–22s: overlay con referencia ${pick.reference} y precio ${price}.`,
-    "22–final: logo Fast and Turbo + WhatsApp 695 65 57 18.",
-    "Música baja; priorizar la voz en off generada.",
-    "Pegar subtítulos automáticos del audio.",
-    "CTA final: “WhatsApp · Fast and Turbo”.",
+    "Ya tienes el MP4 listo en Ops (IG / TikTok / Shorts).",
+    "Opcional CapCut: sustituye el fondo por vídeo real del taller.",
+    `Overlay: referencia ${pick.reference} y precio ${priceLabel}.`,
+    "CTA final: WhatsApp 695 65 57 18.",
+    "Si subiste tu grabación, el vídeo ya lleva tu voz real.",
   ];
 
   return {
     id: `${Date.now()}`,
     platform,
     reference: pick.reference,
+    title: pick.title,
+    priceLabel,
     hook,
     script,
     voiceText,

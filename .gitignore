@@ -44,3 +44,5 @@ next-env.d.ts
 /data/
 /public/ops-audio/*.mp3
 /public/ops-audio/*.txt
+/public/ops-video/
+/public/ops-voice/

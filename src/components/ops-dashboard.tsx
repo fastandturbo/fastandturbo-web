@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AGENTS, type AgentId } from "@/ops/agents";
+import { VOICE_PRESETS } from "@/ops/voices";
 
 type Task = {
   id: string;
@@ -21,7 +22,17 @@ type VideoPack = {
   capcutBrief: string[];
   cta: string;
   platform: string;
+  priceLabel?: string;
 };
+
+type VideoFiles = {
+  audio: string;
+  instagram: string;
+  tiktok: string;
+  youtube_shorts: string;
+};
+
+type VoiceSample = { name: string; url: string; isDefault?: boolean };
 
 export function OpsDashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -29,10 +40,21 @@ export function OpsDashboard() {
   const [message, setMessage] = useState<string | null>(null);
   const [pack, setPack] = useState<VideoPack | null>(null);
   const [audio, setAudio] = useState<string | null>(null);
+  const [videos, setVideos] = useState<VideoFiles | null>(null);
   const [agentId, setAgentId] = useState<AgentId>("contenido");
   const [title, setTitle] = useState("Preparar anuncio del día");
-  const [brief, setBrief] = useState("Turbo en stock con buen margen · WhatsApp CTA");
+  const [brief, setBrief] = useState(
+    "Turbo en stock con buen margen · WhatsApp CTA",
+  );
   const [ready, setReady] = useState(false);
+  const [voicePreset, setVoicePreset] = useState("alvaro-suave");
+  const [voiceMode, setVoiceMode] = useState<"neural" | "recording">(
+    "neural",
+  );
+  const [samples, setSamples] = useState<VoiceSample[]>([]);
+  const [recording, setRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   async function refresh() {
     const res = await fetch("/ops/api/tasks", { cache: "no-store" });
@@ -41,11 +63,19 @@ export function OpsDashboard() {
     setTasks(data.tasks || []);
   }
 
+  async function refreshVoice() {
+    const res = await fetch("/ops/api/voice", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    setSamples(data.samples || []);
+  }
+
   useEffect(() => {
     setReady(true);
     void refresh().catch((err: Error) => {
       setMessage(`Error al cargar: ${err.message}`);
     });
+    void refreshVoice();
   }, []);
 
   async function enqueue() {
@@ -67,24 +97,107 @@ export function OpsDashboard() {
     }
   }
 
+  async function uploadVoiceFile(file: File) {
+    setLoading(true);
+    setMessage("Subiendo tu voz…");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/ops/api/voice", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || "No se pudo subir");
+      }
+      setSamples(data.samples || []);
+      setVoiceMode("recording");
+      setMessage(
+        data.message ||
+          "Voz guardada. Elige «Mi grabación» y crea el anuncio.",
+      );
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Error al subir voz");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function startMic() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: mime });
+        const file = new File([blob], "sample.webm", { type: mime });
+        void uploadVoiceFile(file);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setMessage(
+        "Grabando… lee el guion con naturalidad (pausa al final). Pulsa «Parar».",
+      );
+    } catch {
+      setMessage(
+        "No se pudo abrir el micrófono. Sube un MP3/WAV de tu voz en su lugar.",
+      );
+    }
+  }
+
+  function stopMic() {
+    mediaRecorderRef.current?.stop();
+    setRecording(false);
+  }
+
+  async function clearVoice() {
+    setLoading(true);
+    try {
+      await fetch("/ops/api/voice", { method: "DELETE" });
+      setSamples([]);
+      setVoiceMode("neural");
+      setMessage("Muestra de voz borrada. Volvemos a voz neural suave.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function makeVideo() {
     setLoading(true);
-    setMessage("Generando guion + voz… (puede tardar ~10–20 s)");
+    setMessage(
+      voiceMode === "recording"
+        ? "Montando vídeo con TU voz… (20–40 s)"
+        : "Generando guion + voz suave + MP4… (20–40 s)",
+    );
     setPack(null);
     setAudio(null);
+    setVideos(null);
     try {
       const res = await fetch("/ops/api/video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ platform: "instagram" }),
+        body: JSON.stringify({
+          platform: "instagram",
+          voicePreset,
+          voiceMode,
+        }),
       });
       const raw = await res.text();
       let data: {
         ok?: boolean;
         package?: VideoPack;
         audio?: string | null;
+        videos?: VideoFiles | null;
         warning?: string;
         error?: string;
+        voice?: string;
+        duration?: number;
       } = {};
       try {
         data = JSON.parse(raw);
@@ -96,16 +209,21 @@ export function OpsDashboard() {
       }
       if (data.package) setPack(data.package);
       if (data.audio) setAudio(data.audio);
+      if (data.videos) setVideos(data.videos);
       await refresh();
-      setMessage(
-        data.warning
-          ? `Guion listo. Voz: ${data.warning}`
-          : "Paquete listo: guion + voz + briefing CapCut. Baja y verás el audio.",
-      );
+      if (data.warning) {
+        setMessage(`Guion listo. Vídeo: ${data.warning}`);
+      } else if (data.videos) {
+        setMessage(
+          `Listo: 3 MP4 (IG · TikTok · Shorts)${data.duration ? ` · ${data.duration.toFixed(1)}s` : ""}${data.voice ? ` · voz ${data.voice}` : ""}. Descarga abajo.`,
+        );
+      } else {
+        setMessage("Paquete listo.");
+      }
     } catch (err) {
       setMessage(
         err instanceof Error
-          ? `Falló: ${err.message}. Prueba con http://localhost:3860/ops`
+          ? `Falló: ${err.message}`
           : "Falló al crear el anuncio",
       );
     } finally {
@@ -114,6 +232,7 @@ export function OpsDashboard() {
   }
 
   const open = tasks.filter((t) => t.status !== "done").length;
+  const hasSample = samples.length > 0;
 
   if (!ready) {
     return (
@@ -127,22 +246,31 @@ export function OpsDashboard() {
     <div className="min-h-screen bg-[#0b1220] text-slate-100">
       <div className="mx-auto max-w-6xl px-4 py-8">
         <header className="mb-8">
-          <p className="text-xs uppercase tracking-[0.2em] text-teal-300/80">Fast and Turbo · Ops IA · €0</p>
+          <p className="text-xs uppercase tracking-[0.2em] text-teal-300/80">
+            Fast and Turbo · Ops IA · €0
+          </p>
           <h1 className="mt-2 font-[family-name:var(--font-display)] text-4xl font-bold">
             Sala de agentes
           </h1>
           <p className="mt-2 max-w-2xl text-slate-400">
-            Pulsa el botón amarillo para generar un anuncio de verdad (guion + voz). Usa la dirección{" "}
-            <strong className="text-white">http://localhost:3860/ops</strong>.
+            Genera anuncios en vídeo (Instagram, TikTok, YouTube Shorts) con
+            voz menos robótica o con tu propia grabación.
           </p>
-          <p className="mt-3 text-sm text-amber-200/90">{open} tareas abiertas</p>
+          <p className="mt-3 text-sm text-amber-200/90">
+            {open} tareas abiertas
+          </p>
         </header>
 
         <div className="grid gap-4 md:grid-cols-3">
           {AGENTS.map((agent) => (
-            <article key={agent.id} className="rounded-xl border border-white/10 bg-white/5 p-4">
+            <article
+              key={agent.id}
+              className="rounded-xl border border-white/10 bg-white/5 p-4"
+            >
               <h2 className="text-lg font-semibold text-white">{agent.name}</h2>
-              <p className="text-xs uppercase tracking-wide text-teal-300/80">{agent.role}</p>
+              <p className="text-xs uppercase tracking-wide text-teal-300/80">
+                {agent.role}
+              </p>
               <p className="mt-2 text-sm text-slate-400">{agent.mission}</p>
             </article>
           ))}
@@ -186,23 +314,125 @@ export function OpsDashboard() {
           </div>
 
           <div className="rounded-xl border border-amber-400/40 bg-white/5 p-5">
-            <h2 className="text-xl font-semibold">Fábrica de anuncios</h2>
+            <h2 className="text-xl font-semibold">Fábrica de anuncios MP4</h2>
             <p className="mt-2 text-sm text-slate-400">
-              Esto SÍ genera un anuncio real. Espera 10–20 segundos tras pulsar.
+              Un clic: guion + voz + 3 vídeos verticales listos para subir.
             </p>
+
+            <label className="mt-4 block text-sm text-slate-400">
+              Voz neural (menos robótica)
+            </label>
+            <select
+              className="mt-1 w-full rounded-md border border-white/10 bg-[#0b1220] px-3 py-2"
+              value={voicePreset}
+              onChange={(e) => setVoicePreset(e.target.value)}
+              disabled={voiceMode === "recording"}
+            >
+              {VOICE_PRESETS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-slate-500">
+              {VOICE_PRESETS.find((v) => v.id === voicePreset)?.note}
+            </p>
+
+            <fieldset className="mt-4 space-y-2">
+              <legend className="text-sm text-slate-400">Modo de voz</legend>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="voiceMode"
+                  checked={voiceMode === "neural"}
+                  onChange={() => setVoiceMode("neural")}
+                />
+                <span>
+                  Neural suave — gratis, más natural (ritmo lento + EQ)
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="voiceMode"
+                  checked={voiceMode === "recording"}
+                  onChange={() => setVoiceMode("recording")}
+                  disabled={!hasSample}
+                />
+                <span>
+                  Mi grabación — tu voz real en el vídeo
+                  {!hasSample ? " (primero graba o sube)" : ""}
+                </span>
+              </label>
+            </fieldset>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!recording ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void startMic()}
+                  className="rounded-md border border-teal-400/50 px-3 py-2 text-sm text-teal-200 disabled:opacity-60"
+                >
+                  Grabar mi voz
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopMic}
+                  className="rounded-md bg-rose-500 px-3 py-2 text-sm font-semibold text-white"
+                >
+                  Parar grabación
+                </button>
+              )}
+              <label className="cursor-pointer rounded-md border border-white/20 px-3 py-2 text-sm text-slate-200">
+                Subir audio
+                <input
+                  type="file"
+                  accept="audio/*,video/webm,video/mp4,.mp3,.wav,.m4a,.ogg,.webm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadVoiceFile(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {hasSample && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void clearVoice()}
+                  className="rounded-md border border-white/10 px-3 py-2 text-sm text-slate-400"
+                >
+                  Borrar muestra
+                </button>
+              )}
+            </div>
+            {hasSample && (
+              <div className="mt-3">
+                <p className="mb-1 text-xs text-slate-500">
+                  Muestra guardada · úsala como voz del anuncio
+                </p>
+                <audio controls className="w-full" src={samples[0]?.url} />
+              </div>
+            )}
+
             <button
               type="button"
               disabled={loading}
               onClick={() => void makeVideo()}
-              className="mt-4 rounded-md bg-amber-400 px-4 py-3 text-base font-bold text-slate-950 disabled:opacity-60"
+              className="mt-5 w-full rounded-md bg-amber-400 px-4 py-3 text-base font-bold text-slate-950 disabled:opacity-60"
             >
               {loading ? "Generando… espera" : "Crear anuncio ahora"}
             </button>
+
             {message && (
               <p className="mt-3 rounded-md border border-white/10 bg-black/30 p-3 text-sm text-teal-200">
                 {message}
               </p>
             )}
+
             {pack && (
               <div className="mt-4 space-y-3 text-sm">
                 <p>
@@ -211,19 +441,47 @@ export function OpsDashboard() {
                 <p>
                   <span className="text-slate-500">Hook:</span> {pack.hook}
                 </p>
-                <p className="whitespace-pre-wrap text-slate-300">{pack.script}</p>
-                <div>
-                  <p className="text-slate-500">Pasos CapCut</p>
-                  <ul className="mt-1 list-disc pl-5 text-slate-300">
-                    {pack.capcutBrief.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                </div>
+                <p className="whitespace-pre-wrap text-slate-300">
+                  {pack.script}
+                </p>
                 {audio && (
                   <div>
-                    <p className="mb-1 text-slate-500">Voz del anuncio</p>
+                    <p className="mb-1 text-slate-500">Audio del anuncio</p>
                     <audio controls className="w-full" src={audio} />
+                  </div>
+                )}
+                {videos && (
+                  <div className="space-y-2 rounded-lg border border-amber-400/30 bg-black/20 p-3">
+                    <p className="font-medium text-amber-200">
+                      Descargar vídeos
+                    </p>
+                    <a
+                      className="block text-teal-300 underline"
+                      href={videos.instagram}
+                      download
+                    >
+                      Instagram / Reels (MP4)
+                    </a>
+                    <a
+                      className="block text-teal-300 underline"
+                      href={videos.tiktok}
+                      download
+                    >
+                      TikTok (MP4)
+                    </a>
+                    <a
+                      className="block text-teal-300 underline"
+                      href={videos.youtube_shorts}
+                      download
+                    >
+                      YouTube Shorts (MP4)
+                    </a>
+                    <video
+                      className="mt-2 max-h-80 w-full rounded-md bg-black"
+                      controls
+                      src={videos.instagram}
+                      playsInline
+                    />
                   </div>
                 )}
                 <p className="text-slate-500">CTA: {pack.cta}</p>
@@ -249,9 +507,14 @@ export function OpsDashboard() {
               <li className="text-sm text-slate-500">Sin tareas todavía.</li>
             )}
             {tasks.map((task) => (
-              <li key={task.id} className="rounded-lg border border-white/10 p-3">
+              <li
+                key={task.id}
+                className="rounded-lg border border-white/10 p-3"
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-white/10 px-2 py-0.5 text-xs uppercase">{task.status}</span>
+                  <span className="rounded bg-white/10 px-2 py-0.5 text-xs uppercase">
+                    {task.status}
+                  </span>
                   <span className="text-xs text-slate-500">{task.agentId}</span>
                   <span className="font-medium">{task.title}</span>
                 </div>
