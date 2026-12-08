@@ -34,6 +34,18 @@ type VideoFiles = {
 
 type VoiceSample = { name: string; url: string; isDefault?: boolean };
 
+type OpsReport = {
+  id: string;
+  kind: "daily" | "weekly";
+  createdAt: string;
+  title: string;
+  summary: string;
+  bullets: string[];
+  openTasks: number;
+  doneLast24h: number;
+  byAgent: { agentId: string; name: string; open: number; done: number }[];
+};
+
 export function OpsDashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
@@ -46,6 +58,9 @@ export function OpsDashboard() {
   const [brief, setBrief] = useState(
     "Turbo en stock con buen margen · WhatsApp CTA",
   );
+  const [directorGoal, setDirectorGoal] = useState(
+    "Plan del día: priorizar stock local, 1 anuncio, SEO corto y plantillas WhatsApp",
+  );
   const [ready, setReady] = useState(false);
   const [voicePreset, setVoicePreset] = useState("alvaro-suave");
   const [voiceMode, setVoiceMode] = useState<"neural" | "recording">(
@@ -53,6 +68,8 @@ export function OpsDashboard() {
   );
   const [samples, setSamples] = useState<VoiceSample[]>([]);
   const [recording, setRecording] = useState(false);
+  const [daily, setDaily] = useState<OpsReport | null>(null);
+  const [weekly, setWeekly] = useState<OpsReport | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
@@ -70,12 +87,21 @@ export function OpsDashboard() {
     setSamples(data.samples || []);
   }
 
+  async function refreshReports() {
+    const res = await fetch("/ops/api/reports", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.daily) setDaily(data.daily);
+    if (data.weekly) setWeekly(data.weekly);
+  }
+
   useEffect(() => {
     setReady(true);
     void refresh().catch((err: Error) => {
       setMessage(`Error al cargar: ${err.message}`);
     });
     void refreshVoice();
+    void refreshReports();
   }, []);
 
   async function enqueue() {
@@ -92,6 +118,52 @@ export function OpsDashboard() {
       setMessage("Tarea en cola. El sistema no la deja a medias.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Error al encolar");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function runDirector() {
+    setLoading(true);
+    setMessage("El Director reparte trabajo a todo el equipo…");
+    try {
+      const res = await fetch("/ops/api/director", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ goal: directorGoal }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || "El Director no pudo completar la ronda");
+      }
+      await refresh();
+      if (data.reports?.daily) setDaily(data.reports.daily);
+      if (data.reports?.weekly) setWeekly(data.reports.weekly);
+      setMessage(
+        `Ronda lista: ${data.assigned?.length ?? 0} tareas repartidas. Mira la cola e Informes abajo.`,
+      );
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Error del Director");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function rebuildReports() {
+    setLoading(true);
+    try {
+      const res = await fetch("/ops/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "refresh" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "No se pudo refrescar");
+      if (data.daily) setDaily(data.daily);
+      if (data.weekly) setWeekly(data.weekly);
+      setMessage("Informes actualizados en el panel.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Error informes");
     } finally {
       setLoading(false);
     }
@@ -234,6 +306,38 @@ export function OpsDashboard() {
   const open = tasks.filter((t) => t.status !== "done").length;
   const hasSample = samples.length > 0;
 
+  function ReportCard({ report }: { report: OpsReport }) {
+    return (
+      <article className="rounded-lg border border-white/10 bg-black/20 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded bg-teal-500/20 px-2 py-0.5 text-xs uppercase text-teal-200">
+            {report.kind === "daily" ? "Diario" : "Semanal"}
+          </span>
+          <span className="text-xs text-slate-500">
+            {new Date(report.createdAt).toLocaleString("es-ES")}
+          </span>
+        </div>
+        <h3 className="mt-2 font-semibold text-white">{report.title}</h3>
+        <p className="mt-1 text-sm text-slate-400">{report.summary}</p>
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-300">
+          {report.bullets.map((b) => (
+            <li key={b}>{b}</li>
+          ))}
+        </ul>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-500 sm:grid-cols-3">
+          {report.byAgent.map((a) => (
+            <div key={a.agentId} className="rounded border border-white/5 p-2">
+              <p className="text-slate-300">{a.name}</p>
+              <p>
+                abiertas {a.open} · hechas {a.done}
+              </p>
+            </div>
+          ))}
+        </div>
+      </article>
+    );
+  }
+
   if (!ready) {
     return (
       <div className="min-h-screen bg-[#0b1220] text-slate-100 grid place-items-center">
@@ -247,25 +351,54 @@ export function OpsDashboard() {
       <div className="mx-auto max-w-6xl px-4 py-8">
         <header className="mb-8">
           <p className="text-xs uppercase tracking-[0.2em] text-teal-300/80">
-            Fast and Turbo · Ops IA · €0
+            Fast and Turbo · Ops IA · Prueba
           </p>
           <h1 className="mt-2 font-[family-name:var(--font-display)] text-4xl font-bold">
             Sala de agentes
           </h1>
           <p className="mt-2 max-w-2xl text-slate-400">
-            Genera anuncios en vídeo (Instagram, TikTok, YouTube Shorts) con
-            voz menos robótica o con tu propia grabación.
+            El Director reparte el trabajo. Los informes salen en este panel.
+            Supabase (stock real) lo conectamos después. La web pública no se
+            toca.
           </p>
           <p className="mt-3 text-sm text-amber-200/90">
             {open} tareas abiertas
           </p>
         </header>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <section className="mb-8 rounded-xl border border-teal-400/40 bg-teal-500/5 p-5">
+          <h2 className="text-xl font-semibold">Director — ronda de prueba</h2>
+          <p className="mt-2 text-sm text-slate-400">
+            Un clic: reparte tareas a Stock, Contenido, SEO, Comercial, Asesor y
+            Analista (borradores útiles) y actualiza los informes.
+          </p>
+          <label className="mt-4 block text-sm text-slate-400">
+            Objetivo del día
+          </label>
+          <textarea
+            className="mt-1 min-h-20 w-full rounded-md border border-white/10 bg-[#0b1220] px-3 py-2"
+            value={directorGoal}
+            onChange={(e) => setDirectorGoal(e.target.value)}
+          />
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void runDirector()}
+            className="mt-4 rounded-md bg-teal-400 px-4 py-3 text-base font-bold text-slate-950 disabled:opacity-60"
+          >
+            {loading ? "El Director trabaja…" : "Lanzar ronda del Director"}
+          </button>
+        </section>
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {AGENTS.map((agent) => (
             <article
               key={agent.id}
-              className="rounded-xl border border-white/10 bg-white/5 p-4"
+              className={`rounded-xl border p-4 ${
+                agent.id === "director"
+                  ? "border-teal-400/40 bg-teal-500/10"
+                  : "border-white/10 bg-white/5"
+              }`}
             >
               <h2 className="text-lg font-semibold text-white">{agent.name}</h2>
               <p className="text-xs uppercase tracking-wide text-teal-300/80">
@@ -276,9 +409,44 @@ export function OpsDashboard() {
           ))}
         </div>
 
+        <section className="mt-8 grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-semibold">Informes (panel)</h2>
+              <button
+                type="button"
+                className="text-sm text-teal-300"
+                disabled={loading}
+                onClick={() => void rebuildReports()}
+              >
+                Refrescar
+              </button>
+            </div>
+            {daily ? (
+              <ReportCard report={daily} />
+            ) : (
+              <p className="text-sm text-slate-500">
+                Aún no hay informe diario. Lanza una ronda del Director.
+              </p>
+            )}
+          </div>
+          <div className="space-y-3">
+            <h2 className="text-xl font-semibold opacity-0 max-lg:hidden">
+              Semanal
+            </h2>
+            {weekly ? (
+              <ReportCard report={weekly} />
+            ) : (
+              <p className="text-sm text-slate-500">
+                Aún no hay informe semanal.
+              </p>
+            )}
+          </div>
+        </section>
+
         <section className="mt-8 grid gap-6 lg:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-white/5 p-5">
-            <h2 className="text-xl font-semibold">Encolar trabajo</h2>
+            <h2 className="text-xl font-semibold">Encolar trabajo manual</h2>
             <label className="mt-4 block text-sm text-slate-400">Agente</label>
             <select
               className="mt-1 w-full rounded-md border border-white/10 bg-[#0b1220] px-3 py-2"
@@ -316,7 +484,7 @@ export function OpsDashboard() {
           <div className="rounded-xl border border-amber-400/40 bg-white/5 p-5">
             <h2 className="text-xl font-semibold">Fábrica de anuncios MP4</h2>
             <p className="mt-2 text-sm text-slate-400">
-              Un clic: guion + voz + 3 vídeos verticales listos para subir.
+              Independiente del Director: guion + voz + 3 vídeos verticales.
             </p>
 
             <label className="mt-4 block text-sm text-slate-400">

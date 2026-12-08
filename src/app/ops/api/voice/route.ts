@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { rejectCrossSiteMutation } from "@/ops/security";
 import { VOICE_PRESETS } from "@/ops/voices";
 
 const VOICE_DIR = path.join(process.cwd(), "public", "ops-voice");
@@ -36,6 +37,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const blocked = rejectCrossSiteMutation(request);
+  if (blocked) return blocked;
+
   ensureDir();
   const form = await request.formData().catch(() => null);
   if (!form) {
@@ -100,7 +104,10 @@ export async function POST(request: Request) {
   });
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
+  const blocked = rejectCrossSiteMutation(request);
+  if (blocked) return blocked;
+
   ensureDir();
   for (const existing of readdirSync(VOICE_DIR)) {
     if (/\.(webm|mp3|wav|m4a|ogg|mp4)$/i.test(existing)) {

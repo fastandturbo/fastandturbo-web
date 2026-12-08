@@ -17,14 +17,16 @@ npm run dev
 
 Abre http://127.0.0.1:3860
 
-## Ops IA (rama `cursor/ops-ia-648b`)
+## Ops IA (rama `cursor/ops-ia-648b`) — modo prueba
 
 Panel interno: **http://127.0.0.1:3860/ops**
 
-- Genera anuncios verticales MP4 (Instagram / TikTok / YouTube Shorts)
-- Voz neural española suavizada (ritmo más lento + EQ) — gratis
-- Opción **Mi grabación**: graba o sube tu voz y el vídeo la usa de verdad
-- No se despliega a producción / Vercel hasta que lo digas
+- **Director**: reparte trabajo a Stock, Contenido, SEO, Comercial, Asesor y Analista
+- **Informes** diario y semanal en el propio panel (sin email todavía)
+- Anuncios verticales MP4 (Instagram / TikTok / YouTube Shorts)
+- Voz neural suave o **Mi grabación**
+- Stock usa catálogo local; **Supabase solo lectura = fase siguiente**
+- No se despliega a producción / `main` / Vercel hasta que lo apruebes
 
 ## Notas
 

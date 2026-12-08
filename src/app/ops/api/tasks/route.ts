@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { AgentId } from "@/ops/agents";
 import { AGENTS } from "@/ops/agents";
+import { rejectCrossSiteMutation } from "@/ops/security";
 import { claimNextTask, createTask, listTasks, updateTask } from "@/ops/tasks";
 
 export async function GET() {
@@ -11,6 +12,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const blocked = rejectCrossSiteMutation(request);
+  if (blocked) return blocked;
+
   const body = await request.json().catch(() => ({}));
   const action = String(body.action || "create");
 

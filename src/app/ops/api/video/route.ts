@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { buildVideoPackage } from "@/ops/video-factory";
+import { rejectCrossSiteMutation } from "@/ops/security";
 import { createTask, updateTask } from "@/ops/tasks";
 import { resolveVoicePreset } from "@/ops/voices";
 
@@ -65,6 +66,9 @@ function runRender(args: string[]): Promise<RenderResult> {
 }
 
 export async function POST(request: Request) {
+  const blocked = rejectCrossSiteMutation(request);
+  if (blocked) return blocked;
+
   const body = await request.json().catch(() => ({}));
   const pack = buildVideoPackage({
     reference: body.reference ? String(body.reference) : undefined,

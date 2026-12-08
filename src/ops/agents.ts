@@ -1,4 +1,5 @@
 export type AgentId =
+  | "director"
   | "comercial"
   | "asesor"
   | "contenido"
@@ -16,6 +17,15 @@ export type AgentDef = {
 };
 
 export const AGENTS: AgentDef[] = [
+  {
+    id: "director",
+    name: "Director",
+    role: "Coordina el equipo",
+    mission:
+      "Decide el plan del día, reparte trabajo a los demás agentes y no deja tareas a medias. Modo prueba: tú pulsas y él organiza.",
+    outputs: ["Plan del día", "Tareas asignadas", "Resumen de ronda"],
+    schedule: "Bajo demanda (prueba) · luego automático",
+  },
   {
     id: "comercial",
     name: "Agente Comercial",
@@ -57,7 +67,7 @@ export const AGENTS: AgentDef[] = [
     name: "Agente Stock / Ops",
     role: "Qué empujar",
     mission:
-      "Priorizar referencias con margen/stock para que Contenido y Comercial empujen lo vendible.",
+      "Priorizar referencias con margen/stock para que Contenido y Comercial empujen lo vendible. (Supabase solo lectura: fase siguiente)",
     outputs: ["Top refs a anunciar", "Alertas mínimo"],
     schedule: "Diario",
   },
@@ -68,10 +78,20 @@ export const AGENTS: AgentDef[] = [
     mission:
       "Revisar tareas incompletas, medir qué creativo/mensaje funciona, informe simple al dueño.",
     outputs: ["Informe", "Tareas reabiertas", "Qué repetir"],
-    schedule: "Diario 08:00 / 20:00",
+    schedule: "Diario / semanal en panel",
   },
 ];
 
 export function getAgent(id: string) {
   return AGENTS.find((a) => a.id === id) ?? null;
 }
+
+/** Agentes a los que el Director reparte trabajo en la prueba. */
+export const WORKER_AGENT_IDS: AgentId[] = [
+  "stock",
+  "contenido",
+  "seo",
+  "comercial",
+  "asesor",
+  "analista",
+];
