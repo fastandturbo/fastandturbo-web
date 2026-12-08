@@ -388,6 +388,11 @@ export function OpsDashboard() {
           >
             {loading ? "El Director trabaja…" : "Lanzar ronda del Director"}
           </button>
+          {message && (
+            <p className="mt-3 rounded-md border border-teal-400/30 bg-black/30 p-3 text-sm text-teal-200">
+              {message}
+            </p>
+          )}
         </section>
 
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -594,12 +599,6 @@ export function OpsDashboard() {
             >
               {loading ? "Generando… espera" : "Crear anuncio ahora"}
             </button>
-
-            {message && (
-              <p className="mt-3 rounded-md border border-white/10 bg-black/30 p-3 text-sm text-teal-200">
-                {message}
-              </p>
-            )}
 
             {pack && (
               <div className="mt-4 space-y-3 text-sm">
